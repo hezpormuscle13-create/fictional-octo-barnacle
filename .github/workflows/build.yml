@@ -21,7 +21,6 @@ jobs:
           java-version: 17
 
       # ================= ANDROID SDK =================
-      # Dùng SDK có sẵn trên runner → không tải 1.5GB → không timeout
       - name: Setup Android SDK (use preinstalled)
         shell: bash
         run: |
@@ -34,13 +33,14 @@ jobs:
 
           SDKMGR="$SDK/cmdline-tools/latest/bin/sdkmanager"
           if [ ! -x "$SDKMGR" ]; then
-            echo "!! cmdline-tools missing, listing:"
-            ls -la "$SDK" || true
-            export PATH="$SDK/cmdline-tools/bin:$PATH"
+            echo "!! cmdline-tools/latest missing, fallback to cmdline-tools/bin"
             SDKMGR="$SDK/cmdline-tools/bin/sdkmanager"
           fi
 
-          echo "y" | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+          # Accept licenses (dùng yes thay vì echo "y" để chắc chắn hết prompt)
+          yes | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+
+          # Cài đúng 3 gói cần thiết, ẩn log dài
           "$SDKMGR" --install \
             "platform-tools" \
             "platforms;android-34" \
@@ -50,27 +50,23 @@ jobs:
         shell: bash
         run: |
           echo "ANDROID_HOME = $ANDROID_HOME"
-          ls $ANDROID_HOME/platforms
-          ls $ANDROID_HOME/build-tools
+          ls "$ANDROID_HOME/platforms" || true
+          ls "$ANDROID_HOME/build-tools" || true
           java -version
 
       # ================= GRADLE WRAPPER =================
-      # QUAN TRỌNG: tự tạo gradlew nếu repo chưa có → KHÔNG BAO GIỜ fail permission
       - name: Ensure Gradle wrapper exists (auto-create if missing)
         shell: bash
         run: |
           set -e
           if [ ! -f gradlew ]; then
             echo "gradlew missing → generating wrapper..."
-            # Cần file build.gradle.kts (root) và settings.gradle.kts đã có trong repo
+            # Cần build.gradle.kts + settings.gradle.kts đã có trong repo
             gradle wrapper --gradle-version 8.7 --distribution-type bin
           fi
-          echo "--- gradlew trước khi chmod ---"
-          ls -la gradlew
           chmod +x gradlew
-          echo "--- gradlew sau khi chmod ---"
           ls -la gradlew
-          test -x gradlew   # ← kiểm tra thực sự executable
+          test -x gradlew
 
       # ================= BUILD =================
       - name: Cache Gradle
@@ -84,8 +80,7 @@ jobs:
 
       - name: Build Debug APK
         shell: bash
-        run: |
-          ./gradlew assembleDebug --stacktrace --no-daemon
+        run: ./gradlew assembleDebug --stacktrace --no-daemon
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
