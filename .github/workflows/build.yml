@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
@@ -20,36 +20,72 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      # ✅ Cách ổn định: setup-android lo phần SDK + accept license
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: 'platform-tools platforms;android-34 build-tools;34.0.0 cmdline-tools;latest'
-          log-accepted-android-sdk-licenses: true
-
-      - name: Show SDK info (debug)
+      # ================= ANDROID SDK =================
+      # Dùng SDK có sẵn trên runner → không tải 1.5GB → không timeout
+      - name: Setup Android SDK (use preinstalled)
+        shell: bash
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
-          ls -la $ANDROID_HOME
-          ls -la $ANDROID_HOME/platforms || true
-          ls -la $ANDROID_HOME/build-tools || true
+          set -e
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$SDK" >> $GITHUB_ENV
+          echo "$SDK/cmdline-tools/latest/bin" >> $GITHUB_PATH
+          echo "$SDK/platform-tools" >> $GITHUB_PATH
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x ./gradlew
+          SDKMGR="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMGR" ]; then
+            echo "!! cmdline-tools missing, listing:"
+            ls -la "$SDK" || true
+            export PATH="$SDK/cmdline-tools/bin:$PATH"
+            SDKMGR="$SDK/cmdline-tools/bin/sdkmanager"
+          fi
 
+          echo "y" | "$SDKMGR" --licenses > /dev/null 2>&1 || true
+          "$SDKMGR" --install \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0" 2>&1 | tail -30
+
+      - name: Verify SDK
+        shell: bash
+        run: |
+          echo "ANDROID_HOME = $ANDROID_HOME"
+          ls $ANDROID_HOME/platforms
+          ls $ANDROID_HOME/build-tools
+          java -version
+
+      # ================= GRADLE WRAPPER =================
+      # QUAN TRỌNG: tự tạo gradlew nếu repo chưa có → KHÔNG BAO GIỜ fail permission
+      - name: Ensure Gradle wrapper exists (auto-create if missing)
+        shell: bash
+        run: |
+          set -e
+          if [ ! -f gradlew ]; then
+            echo "gradlew missing → generating wrapper..."
+            # Cần file build.gradle.kts (root) và settings.gradle.kts đã có trong repo
+            gradle wrapper --gradle-version 8.7 --distribution-type bin
+          fi
+          echo "--- gradlew trước khi chmod ---"
+          ls -la gradlew
+          chmod +x gradlew
+          echo "--- gradlew sau khi chmod ---"
+          ls -la gradlew
+          test -x gradlew   # ← kiểm tra thực sự executable
+
+      # ================= BUILD =================
       - name: Cache Gradle
         uses: actions/cache@v4
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
-          restore-keys: |
-            ${{ runner.os }}-gradle-
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*','**/gradle-wrapper.properties') }}
+          restore-keys: ${{ runner.os }}-gradle-
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug --stacktrace --no-daemon
+        shell: bash
+        run: |
+          ./gradlew assembleDebug --stacktrace --no-daemon
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
