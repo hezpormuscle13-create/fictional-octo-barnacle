@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Bongo Cat Mobile</string>
+    <string name="accessibility_desc">Đọc phím và chuột từ mọi ứng dụng để điều khiển Bongo Cat</string>
+</resources>
